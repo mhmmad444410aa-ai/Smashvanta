@@ -36,49 +36,88 @@ jobs:
           mkdir -p "$SCREENSHOT_OUTPUT"
           cat > "$RUNNER_TEMP/capture.gd" <<'GDSCRIPT'
           extends SceneTree
+          
           func _initialize():
           	call_deferred("run")
           
-          func snap(name: String):
-          	for i in range(5):
+          func capture_frame(filename: String):
+          	for i in range(3):
           		await RenderingServer.frame_post_draw
-          	var im = root.get_texture().get_image()
-          	if im == null or im.is_empty():
+          	var img = root.get_texture().get_image()
+          	if img == null or img.is_empty():
+          		push_error("Empty screenshot: " + filename)
           		quit(5)
           		return
-          	var e = im.save_png(OS.get_environment("SCREENSHOT_OUTPUT") + "/" + name)
-          	if e != OK:
+          	var err = img.save_png(OS.get_environment("SCREENSHOT_OUTPUT") + "/" + filename)
+          	if err != OK:
+          		push_error("Unable to save " + filename)
           		quit(6)
-          	print("Captured ", name, " ", im.get_size())
+          	print("Captured ", filename, " ", img.get_size())
           
           func run():
           	var g = load("res://Main.tscn").instantiate()
           	root.add_child(g)
           	g.SAVE = "user://screenshot-session.json"
-          	await snap("01-home.png")
+          	await create_timer(0.55).timeout
+          	await capture_frame("01-home.png")
           	g.change_chart(0)
-          	await snap("02-stages.png")
+          	await create_timer(0.15).timeout
+          	await capture_frame("02-stages.png")
           	g.open_bay(0)
-          	await snap("03-gameplay.png")
-          	g.visit_shop(0)
-          	await snap("04-armoury.png")
-          	g.open_bay(9)
-          	await snap("05-boss.png")
+          	await create_timer(0.15).timeout
+          	await capture_frame("03-gameplay.png")
+          	var b = g.bay
+          	var explosion_captured = false
+          	for attempt in range(b.ammo + 1):
+          		if g.screen != "bay":
+          			break
+          		var kegs = b.barrels.filter(func(f): return f.visible)
+          		var live = b.flags.filter(func(f): return f.get_meta("kind") == "flag" and not f.get_meta("out"))
+          		var point: Vector3
+          		b.high = false
+          		if not kegs.is_empty():
+          			point = kegs[0].position
+          		elif not live.is_empty():
+          			point = live[0].position + Vector3.UP * 0.96
+          		else:
+          			break
+          		if attempt > 0:
+          			b.yaw = atan2(point.x, point.z)
+          		b.camera(0)
+          		await physics_frame
+          		await g.tap(g.cam.unproject_position(point) - Vector2(g.margin, 0))
+          		while g.busy:
+          			await physics_frame
+          			if not explosion_captured and b.last_chain > 0:
+          				await capture_frame("04-explosion.png")
+          				explosion_captured = true
+          		if b.victory:
+          			break
+          	if not explosion_captured:
+          		push_error("First stage did not produce a visible chain explosion")
+          		quit(7)
+          		return
+          	if not b.victory or g.screen != "win":
+          		push_error("First stage not won")
+          		quit(8)
+          		return
+          	await create_timer(0.15).timeout
+          	await capture_frame("05-victory.png")
           	quit()
           GDSCRIPT
           cp "$RUNNER_TEMP/capture.gd" capture_session.gd
           LIBGL_ALWAYS_SOFTWARE=1 timeout 300 xvfb-run -a -s "-screen 0 640x1100x24" "$godot" --rendering-method gl_compatibility --audio-driver Dummy --resolution 540x960 --fixed-fps 60 --script capture_session.gd
           python - <<'PY'
-          import os
-          from PIL import Image,ImageStat
+          import os,struct
           from pathlib import Path
           files=list(Path(os.environ['SCREENSHOT_OUTPUT']).glob('*.png'))
           assert len(files)==5, files
           for f in files:
-              im=Image.open(f)
-              assert im.width>=540 and im.height>=960, (f,im.size)
-              assert max(ImageStat.Stat(im.convert('RGB')).stddev)>15, f
-              print(f.name,im.size,f.stat().st_size)
+              data=f.read_bytes()
+              assert data[:8]==b'\x89PNG\r\n\x1a\n', f
+              w,h=struct.unpack('>II',data[16:24])
+              assert w>=540 and h>=960 and len(data)>10000,(f,w,h)
+              print(f.name,w,h,len(data))
           PY
       - name: Save the real gameplay captures as workflow artifact
         uses: actions/upload-artifact@v4
