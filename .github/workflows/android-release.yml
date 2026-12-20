@@ -19,10 +19,14 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+          log-accepted-android-sdk-licenses: 'false'
       - name: Install matching Godot and Android tools
         shell: bash
         run: |
@@ -37,7 +41,6 @@ jobs:
           unzip -q "$RUNNER_TEMP/templates.zip" -d "$RUNNER_TEMP/templates"
           mkdir -p "$HOME/.local/share/godot/export_templates" "$HOME/.config/godot"
           mv "$RUNNER_TEMP/templates/templates" "$HOME/.local/share/godot/export_templates/4.8.stable"
-          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
           cat > "$HOME/.config/godot/editor_settings-4.8.tres" <<EOF
           [gd_resource type="EditorSettings" format=3]
 
